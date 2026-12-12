@@ -1,64 +1,45 @@
 name: Update WebGL Build
 on:
-    schedule:
-    - cron: 0 8 * * *
-    workflow_dispatch:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
 
 jobs:
-    Do-The-Thing:
-        runs-on: ubuntu-latest
-        container:
-            image: sharkwouter/pspdev
-        steps:
-            - uses: actions/checkout@v3
-              with:
-                ref: ${{ github.head_ref }}
-            - name: Get apt ready
-              run: |
-                apt update
-                apt install -y zip unzip wget curl git jq bash ffmpeg
-            - name: Download assets
-              run: |
-                git config --global --add safe.directory $GITHUB_WORKSPACE
-                cd $GITHUB_WORKSPACE
-                wget -nc https://github.com/nzp-team/fteqw/releases/download/bleeding-edge/pc-nzp-web.zip
-                wget -nc https://github.com/nzp-team/assets/releases/download/newest/pc-nzp-assets.zip
-                wget -nc https://github.com/nzp-team/quakec/releases/download/bleeding-edge/fte-nzp-qc.zip
-                wget -nc https://github.com/nzp-team/nzportable/releases/download/nightly/build-version.txt
-            - name: Create .PK3
-              run: |
-                cd $GITHUB_WORKSPACE
-                rm nzp/*.pk3
-                mkdir tmp
-                unzip -q pc-nzp-assets.zip -d tmp/
-                mv build-version.txt tmp/nzp/version.txt
-                cd tmp/nzp/tracks
-                find . -name '*.ogg' -exec bash -c 'ffmpeg -i $1 -acodec pcm_u8 -ar 16000 ${1%.*}.wav' -- {} \;
-                find . -name "*.mp3" -type f -delete
-                find . -name "*.ogg" -type f -delete
-                cd ../
-                zip -r ../../nzp/game.pk3 ./*
-                cd ../../
-                unzip -q fte-nzp-qc.zip -d tmp/nzp
-                cd tmp/nzp
-                zip -r ../../nzp/progs.pk3 ./*.dat ./*.lno
-            - name: Replace WebAssembly files
-              run: |
-                cd $GITHUB_WORKSPACE
-                unzip -q pc-nzp-web.zip -d tmp/
-                mv tmp/ftewebgl.wasm ./
-                mv tmp/ftewebgl.js ./
-            - name: Trash stuff
-              run: |
-                cd $GITHUB_WORKSPACE
-                rm -rf tmp/
-                rm pc-nzp-web.zip
-                rm pc-nzp-assets.zip
-                rm fte-nzp-qc.zip
-            - name: Commit and Push
-              uses: stefanzweifel/git-auto-commit-action@v4
-              with:
-                commit_message: Update NZ:P
-                branch: main
-                commit_user_name: Awesome NZ:P Updater Bot
-                commit_user_email: nope@example.org
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .well-known
+            _config.yml
+            CNAME
+          sparse-checkout-cone-mode: false
+      - name: Prepare nightly
+        run: |
+          curl -fL --retry 3 -o nzportable-web.zip \
+            https://github.com/nzp-team/nzportable/releases/download/nightly/nzportable-web.zip
+          unzip -q nzportable-web.zip -d site
+          test -s site/index.html
+          test -s site/content/manifest.json
+          test -s site/content/nzp/progs.dat
+          cp -R .well-known CNAME site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+          include-hidden-files: true
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
